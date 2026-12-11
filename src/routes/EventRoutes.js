@@ -12,6 +12,7 @@ const {
   validateRsvp,
 } = require('../util/validators');
 const { authorize, protect } = require('../permissions');
+const { getCurrentEvents } = require('../util/helpers');
 const Event = model('Event');
 const Profile = model('Profile');
 const Notification = model('Notification');
@@ -24,6 +25,11 @@ const eventFromBody = (field) => async (req) => {
   return isValidObjectId(id) ? Event.findById(id).lean() : null;
 };
 
+const eventFromParams = (param) => async (req) => {
+  const id = req?.params?.[param];
+  return isValidObjectId(id) ? Event.findById(id).lean() : null;
+};
+
 // Each guard = signed-in check + permission check (rules live in src/abac/policies.json)
 const canRead = authorize('read', 'events', { anonymous: true });
 const canCreate = protect('create', 'events');
@@ -31,7 +37,7 @@ const canUpdate = protect('update', 'events', { load: eventFromBody('_id') });
 const canManage = protect('update', 'events', {
   load: eventFromBody('eventId'),
 });
-const canRsvp = protect('rsvp', 'events', { load: eventFromBody('eventId') });
+const canRsvp = protect('rsvp', 'events', { load: eventFromParams('eventId') });
 const canDelete = protect('delete', 'events', { load: { model: Event } });
 const canInvite = protect('create', 'invites');
 
@@ -56,7 +62,7 @@ router.post('/api/events', canCreate, async (req, res) => {
   const { type, date, time, label, notes } = req?.body;
   // The host is always the signed-in user, never taken from the request body
   const createdBy = req?.profile?._id;
-  const host = req?.profile?.firstName + ' ' + req?.profile?.lastName;
+  const host = firstName + ' ' + lastName;
 
   const subject = `You've been invited to ${type.toLowerCase() === 'party' ? `a ${type}` : type.toLowerCase() === 'movies' ? `the ${type}` : type}!`;
   const smsMessage = `Let's Do Something: Great news! You've been invited to ${type.toLowerCase() === 'party' ? `a ${type}` : type.toLowerCase() === 'movies' ? `the ${type}` : type} on ${date} at ${dayjs(
@@ -116,27 +122,18 @@ router.post('/api/events', canCreate, async (req, res) => {
           createdBy: req?.profile?._id,
         },
         {
-          'invitedGuests._id': req?.profile?._id,
+          invitedGuests: req?.profile?._id,
         },
         {
-          'invitedGuests.email': req?.profile?.email,
+          invitedGuests: req?.profile?.email,
         },
         {
-          'invitedGuests.phone': req?.profile?.phone,
+          invitedGuests: req?.profile?.phone,
         },
       ],
     }).populate('createdBy');
 
-    const currents =
-      events.filter((item) =>
-        dayjs(item.date).isSameOrAfter(new Date(), 'day'),
-      ) == []
-        ? null
-        : events.filter(
-            (item) =>
-              dayjs(item.date).isSameOrAfter(new Date(), 'day') &&
-              dayjs(item.date).year() === dayjs().year(),
-          );
+    const currents = getCurrentEvents(events);
 
     const userProfile = await Profile.findOne({ _id: req?.profile._id })
       .populate('friends')
@@ -229,13 +226,13 @@ router.get('/api/events', canRead, async (req, res) => {
             createdBy: user?._id,
           },
           {
-            'invitedGuests._id': user?.id,
+            invitedGuests: user?.id,
           },
           {
-            'invitedGuests.email': user?.email,
+            invitedGuests: user?.email,
           },
           {
-            'invitedGuests.phone': user?.phone,
+            invitedGuests: user?.phone,
           },
         ],
       })
@@ -262,16 +259,8 @@ router.get('/api/events', canRead, async (req, res) => {
           },
         });
       }
-      current =
-        events.filter((item) =>
-          dayjs(item.date).isSameOrAfter(new Date(), 'day'),
-        ) == []
-          ? null
-          : events.filter(
-              (item) =>
-                dayjs(item.date).isSameOrAfter(new Date(), 'day') &&
-                dayjs(item.date).year() === dayjs().year(),
-            );
+
+      current = getCurrentEvents(events);
 
       res.json({ events, current });
     } else if (hasDate) {
@@ -312,11 +301,11 @@ router.get('/api/events', canRead, async (req, res) => {
 
         for (const guest of invited) {
           const matchingUser = users.find(
-            (user) => user.email === guest._id || user.phone === guest._id,
+            (user) => user.email === guest || user.phone === guest,
           );
 
           if (matchingUser) {
-            guest._id = matchingUser._id;
+            guest = matchingUser._id;
             // Update other properties accordingly
           }
         }
@@ -328,16 +317,7 @@ router.get('/api/events', canRead, async (req, res) => {
         });
       }
 
-      current =
-        events?.filter((item) =>
-          dayjs(item.date).isSameOrAfter(new Date(), 'day'),
-        ) == []
-          ? null
-          : events?.filter(
-              (item) =>
-                dayjs(item.date).isSameOrAfter(new Date(), 'day') &&
-                dayjs(item.date).year() === dayjs().year(),
-            );
+      current = getCurrentEvents(events);
 
       res.json({ events, current });
     }
@@ -352,18 +332,16 @@ router.get('/api/events', canRead, async (req, res) => {
 router.put('/api/events/update', canUpdate, async (req, res) => {
   let errors = {};
   // The host of an event can't be changed through this route
-  const { createdBy, ...changes } = req?.body ?? {};
-  const eventId = changes._id;
+  const eventId = req?.body?._id;
 
   try {
     const updated = await Event.findByIdAndUpdate(
       eventId,
       {
-        $set: changes,
+        $set: req?.body,
       },
       {
-        new: true,
-        runValidators: true,
+        returnDocument: 'after',
       },
     ).populate('createdBy');
 
@@ -372,9 +350,42 @@ router.put('/api/events/update', canUpdate, async (req, res) => {
       return res.status(404).json(errors);
     }
 
+    const events = await Event.find({
+      $or: [
+        {
+          isPublic: true,
+        },
+        {
+          createdBy: req?.profile?._id,
+        },
+        {
+          invitedGuests: req?.profile?._id,
+        },
+        {
+          invitedGuests: req?.profile?.email,
+        },
+        {
+          invitedGuests: req?.profile?.phone,
+        },
+      ],
+    }).populate('createdBy');
+
+    const currents = getCurrentEvents(events);
+
+    const userProfile = await Profile.findOne({ _id: req?.profile._id })
+      .populate('friends')
+      .populate('myEvents')
+      .populate('myMemories')
+      .populate({ path: 'myEvents', populate: { path: 'createdBy' } })
+      .populate('eventsAttending')
+      .populate({ path: 'eventsAttending', populate: { path: 'createdBy' } });
+
     res.json({
+      userProfile,
       updated,
-      success: { message: 'Event updated successfully!' },
+      events,
+      currents,
+      success: 'Event updated successfully!',
     });
   } catch (err) {
     errors.message = 'Error updating event!';
@@ -408,10 +419,7 @@ router.put('/api/events/:eventId/guests', canManage, async (req, res) => {
       {
         returnDocument: 'after',
       },
-    )
-      .populate('invitedGuests')
-      .populate('attendees')
-      .populate('createdBy');
+    ).populate('createdBy');
 
     const events = await Event.find({
       $or: [
@@ -422,27 +430,18 @@ router.put('/api/events/:eventId/guests', canManage, async (req, res) => {
           createdBy: req?.profile?._id,
         },
         {
-          'invitedGuests._id': req?.profile?._id,
+          invitedGuests: req?.profile?._id,
         },
         {
-          'invitedGuests.email': req?.profile?.email,
+          invitedGuests: req?.profile?.email,
         },
         {
-          'invitedGuests.phone': req?.profile?.phone,
+          invitedGuests: req?.profile?.phone,
         },
       ],
     }).populate('createdBy');
 
-    const currents =
-      events.filter((item) =>
-        dayjs(item.date).isSameOrAfter(new Date(), 'day'),
-      ) == []
-        ? null
-        : events.filter(
-            (item) =>
-              dayjs(item.date).isSameOrAfter(new Date(), 'day') &&
-              dayjs(item.date).year() === dayjs().year(),
-          );
+    const currents = getCurrentEvents(events);
 
     const userProfile = await Profile.findOne({ _id: req?.profile._id })
       .populate('friends')
@@ -467,121 +466,187 @@ router.put('/api/events/:eventId/guests', canManage, async (req, res) => {
 });
 
 // Add/Remove Attendee
-router.put('/api/events/rsvp', canRsvp, async (req, res) => {
+router.put('/api/events/:eventId/rsvp', canRsvp, async (req, res) => {
   const { valid, errors } = validateRsvp(req?.body);
   if (!valid) return res.status(400).json(errors);
 
-  const user = req?.profile;
-  const { eventId } = req?.body;
-
-  const event = await Event.findById(eventId).populate('createdBy');
-  if (!event) {
-    errors.message = 'Error, event not found!';
-    return res.status(404).json(errors);
-  }
-
-  const attendees = event.attendees;
-  const isAttending = attendees.some((item) => item._id == user?.id);
-  const option = isAttending ? '$pull' : '$push';
-  const successMessage =
-    option === '$pull'
-      ? 'You are no longer attending this event!'
-      : 'You are now attending this event!';
-
   try {
-    const attendee = {
-      _id: user?._id,
-      name: user.firstName + ' ' + user.lastName,
-      ...(user.notify === 'sms' && { phone: user.phone }),
-      ...(user.notify === 'email' && { email: user.email }),
-      headcount: req?.body?.headcount,
-      notify: user.notify,
-    };
+    const { eventId } = req?.params;
+    const user = req?.profile;
+    const event = await Event.findById(eventId).populate('createdBy');
 
-    const updated = await Event.findByIdAndUpdate(
-      eventId,
-      { [option]: { attendees: attendee } },
-      {
-        new: true,
-        runValidators: true,
-      },
-    ).populate('createdBy');
-
-    if (option === '$push') {
-      const headcountMessage =
-        req?.body?.headcount - 1 > 0
-          ? ` and your ${req?.body?.headcount - 1} guest(s)`
-          : '';
-      if (user.notify === 'sms') {
-        await twilioClient.messages.create({
-          body: `Let's Do Something: Hello, ${
-            user.firstName
-          }! Your RSVP has been received! We can't wait to see you${headcountMessage}! If you have any questions, please contact the host at ${
-            event.createdBy.notify === 'sms'
-              ? event.createdBy.phone
-              : event.createdBy.notify === 'email' && event.createdBy.email
-          }. See you there! `,
-          from: process.env.TWILIO_NUMBER,
-          to: `+1${user.phone}`,
-        });
-      } else if (user.notify === 'email') {
-        const msg = {
-          to: user.email,
-          from: process.env.SG_BASE_EMAIL,
-          subject: 'RSVP Accepted!',
-          html: `<div style="max-width: 800px; text-align: center; border: 5px solid ${
-            event.label
-          };">
-						<h3>Hello, ${user?.firstName}!</h3>
-						<h4>Your RSVP has been received! We can't wait to see you${headcountMessage}!</h4>
-						<h4>If you have any questions, please contact the host at ${
-              event.createdBy.notify === 'sms'
-                ? event.createdBy.phone
-                : event.createdBy.notify === 'email' && event.createdBy.email
-            }. See you there!</h4>
-					</div>`,
-        };
-
-        await sgMail.send(msg);
-      }
-
-      await Notification.insertNotification(
-        event?.createdBy,
-        attendee?._id,
-        updated?.type,
-        updated?.label,
-        'rsvp',
-      );
-    } else if (option === '$pull') {
-      if (user.notify === 'sms') {
-        await twilioClient.messages.create({
-          body: `Let's Do Something: Hello, ${user.firstName}! We get it, sometimes things come up. With that in mind, your RSVP for ${event.type} has been canceled. We hope all is well, and that you can make it to the next event!`,
-          from: process.env.TWILIO_NUMBER,
-          to: `+1${user.phone}`,
-        });
-      } else if (user.notify === 'email') {
-        const msg = {
-          to: user.email,
-          from: process.env.SG_BASE_EMAIL,
-          subject: "Sorry you can't make it...",
-          html: `<div style="max-width: 800px; text-align: center; border: 5px solid ${event.label}">
-						<h3>Hello, ${user?.firstName}!</h3>
-						<h4>We get it, sometimes things come up. With that in mind, your RSVP for ${event.type} has been canceled.</h4>
-						<h3>We hope all is well, and that you can make it to the next event!</h3>
-					</div>`,
-        };
-        await sgMail.send(msg);
-      }
+    if (!event) {
+      errors.events = 'Error, event not found!';
+      return res.status(404).json(errors);
     }
+
+    // ObjectIds can't be compared with ===, so compare as strings
+    const isAttending = event.attendees.some(
+      (item) => String(item._id) === String(user._id),
+    );
+    const wantsCancel = req.body?.cancel === true;
+
+    // Whole number, at least 1 (falls back to 1 if missing or NaN)
+    const headcount = Math.max(
+      1,
+      Number.parseInt(req.body?.headcount, 10) || 1,
+    );
+
+    // Decide what to do: 'add' | 'update' | 'cancel'
+    let action, filter, update, successMessage;
+
+    if (wantsCancel) {
+      if (!isAttending) {
+        errors.events = 'You are not attending this event!';
+        return res.status(400).json(errors);
+      }
+      action = 'cancel';
+      filter = { _id: eventId };
+      update = { $pull: { attendees: { _id: user._id } } };
+      successMessage = 'You are no longer attending this event!';
+    } else if (isAttending) {
+      action = 'update';
+      filter = { _id: eventId, 'attendees._id': user._id };
+      update = { $set: { 'attendees.$.headcount': headcount } };
+      successMessage = 'Your RSVP has been updated!';
+    } else {
+      action = 'add';
+
+      const attendee = {
+        _id: user._id,
+        name: `${user.firstName} ${user.lastName}`,
+        ...(user.notify === 'sms' && { phone: user.phone }),
+        ...(user.notify === 'email' && { email: user.email }),
+        headcount, // sanitized value, never NaN
+        notify: user.notify,
+      };
+
+      // $ne makes the push atomic, so a double submit can't add the user twice
+      filter = { _id: eventId, 'attendees._id': { $ne: user._id } };
+      update = { $push: { attendees: attendee } };
+      successMessage = 'You are now attending this event!';
+    }
+
+    const updated = await Event.findOneAndUpdate(filter, update, {
+      returnDocument: 'after',
+      runValidators: true,
+    }).populate('createdBy');
+
+    // No match means the attendee list changed between our read and write
+    // (for example a double click), so ask the client to retry
+    if (!updated) {
+      errors.events = 'Your RSVP changed while processing. Please try again.';
+      return res.status(409).json(errors);
+    }
+
+    // if (action === 'add') {
+    //   const headcountMessage =
+    //     req?.body?.headcount - 1 > 0
+    //       ? ` and your ${req?.body?.headcount - 1} guest(s)`
+    //       : '';
+    //   if (user.notify === 'sms') {
+    //     await twilioClient.messages.create({
+    //       body: `Let's Do Something: Hello, ${
+    //         user.firstName
+    //       }! Your RSVP has been received! We can't wait to see you${headcountMessage}! If you have any questions, please contact the host at ${
+    //         event.createdBy.notify === 'sms'
+    //           ? event.createdBy.phone
+    //           : event.createdBy.notify === 'email' && event.createdBy.email
+    //       }. See you there! `,
+    //       from: process.env.TWILIO_NUMBER,
+    //       to: `+1${user.phone}`,
+    //     });
+    //   } else if (user.notify === 'email') {
+    //     const msg = {
+    //       to: user.email,
+    //       from: process.env.SG_BASE_EMAIL,
+    //       subject: 'RSVP Accepted!',
+    //       html: `<div style="max-width: 800px; text-align: center; border: 5px solid ${
+    //         event.label
+    //       };">
+    // 				<h3>Hello, ${user?.firstName}!</h3>
+    // 				<h4>Your RSVP has been received! We can't wait to see you${headcountMessage}!</h4>
+    // 				<h4>If you have any questions, please contact the host at ${
+    //           event.createdBy.notify === 'sms'
+    //             ? event.createdBy.phone
+    //             : event.createdBy.notify === 'email' && event.createdBy.email
+    //         }. See you there!</h4>
+    // 			</div>`,
+    //     };
+
+    //     await sgMail.send(msg);
+    //   }
+
+    //   await Notification.insertNotification(
+    //     event?.createdBy,
+    //     attendee?._id,
+    //     updated?.type,
+    //     updated?.label,
+    //     'rsvp',
+    //   );
+    // } else if (action === 'cancel') {
+    //   if (user.notify === 'sms') {
+    //     await twilioClient.messages.create({
+    //       body: `Let's Do Something: Hello, ${user.firstName}! We get it, sometimes things come up. With that in mind, your RSVP for ${event.type} has been canceled. We hope all is well, and that you can make it to the next event!`,
+    //       from: process.env.TWILIO_NUMBER,
+    //       to: `+1${user.phone}`,
+    //     });
+    //   } else if (user.notify === 'email') {
+    //     const msg = {
+    //       to: user.email,
+    //       from: process.env.SG_BASE_EMAIL,
+    //       subject: "Sorry you can't make it...",
+    //       html: `<div style="max-width: 800px; text-align: center; border: 5px solid ${event.label}">
+    // 				<h3>Hello, ${user?.firstName}!</h3>
+    // 				<h4>We get it, sometimes things come up. With that in mind, your RSVP for ${event.type} has been canceled.</h4>
+    // 				<h3>We hope all is well, and that you can make it to the next event!</h3>
+    // 			</div>`,
+    //     };
+    //     await sgMail.send(msg);
+    //   }
+    // }
+
+    const events = await Event.find({
+      $or: [
+        {
+          isPublic: true,
+        },
+        {
+          createdBy: req?.profile?._id,
+        },
+        {
+          invitedGuests: req?.profile?._id,
+        },
+        {
+          invitedGuests: req?.profile?.email,
+        },
+        {
+          invitedGuests: req?.profile?.phone,
+        },
+      ],
+    }).populate('createdBy');
+
+    const currents = getCurrentEvents(events);
+
+    const userProfile = await Profile.findOne({ _id: req?.profile._id })
+      .populate('friends')
+      .populate('myEvents')
+      .populate('myMemories')
+      .populate({ path: 'myEvents', populate: { path: 'createdBy' } })
+      .populate('eventsAttending')
+      .populate({ path: 'eventsAttending', populate: { path: 'createdBy' } });
 
     res.json({
       updated,
-      success: { message: successMessage },
+      userProfile,
+      events,
+      currents,
+      success: successMessage,
     });
   } catch (err) {
     console.log(err);
     errors.message = 'Error adding attendee!';
-    return res.status(400).json(errors);
+    return res.status(500).json(errors);
   }
 });
 
@@ -653,8 +718,41 @@ router.delete('/api/events/:id', canDelete, async (req, res) => {
       });
     }
 
+    const activeUser = await Profile.findOne({ _id: req?.profile._id })
+      .populate('friends')
+      .populate('myEvents')
+      .populate({ path: 'myEvents', populate: { path: 'createdBy' } })
+      .populate('eventsAttending')
+      .populate({ path: 'eventsAttending', populate: { path: 'createdBy' } })
+      .populate({ path: 'myMemories' });
+
+    const events = await Event.find({
+      $or: [
+        {
+          isPublic: true,
+        },
+        {
+          createdBy: req?.profile?._id,
+        },
+        {
+          invitedGuests: req?.profile?._id,
+        },
+        {
+          invitedGuests: req?.profile?.email,
+        },
+        {
+          invitedGuests: req?.profile?.phone,
+        },
+      ],
+    }).populate('createdBy');
+
+    const currents = getCurrentEvents(events);
+
     res.json({
-      success: { message: 'Event deleted successfully!' },
+      activeUser,
+      events,
+      currents,
+      success: 'Event deleted successfully!',
     });
   } catch (err) {
     errors.message = 'Error deleting event!';

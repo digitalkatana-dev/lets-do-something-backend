@@ -11,6 +11,7 @@ const {
   loginLimiter,
   passwordResetLimiter,
 } = require('../middleware/rateLimit');
+const { getCurrentEvents } = require('../util/helpers');
 const fs = require('fs');
 const path = require('path');
 const sgMail = require('@sendgrid/mail');
@@ -126,27 +127,18 @@ router.post('/api/users/login', loginLimiter, async (req, res) => {
           createdBy: userProfile._id,
         },
         {
-          'invitedGuests._id': userProfile._id,
+          invitedGuests: userProfile._id,
         },
         {
-          'invitedGuests.email': userProfile.email,
+          invitedGuests: userProfile.email,
         },
         {
-          'invitedGuests.phone': userProfile.phone,
+          invitedGuests: userProfile.phone,
         },
       ],
     }).populate('createdBy');
 
-    const currents =
-      events.filter((item) =>
-        dayjs(item.date).isSameOrAfter(new Date(), 'day'),
-      ) == []
-        ? null
-        : events.filter(
-            (item) =>
-              dayjs(item.date).isSameOrAfter(new Date(), 'day') &&
-              dayjs(item.date).year() === dayjs().year(),
-          );
+    const currents = getCurrentEvents(events);
 
     res.json({
       success: 'Login successful!',
