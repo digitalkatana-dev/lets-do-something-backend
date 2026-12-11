@@ -35,14 +35,37 @@ const eventSchema = new Schema(
     },
     invitedGuests: [
       {
-        type: Schema.Types.ObjectId,
-        ref: 'Profile',
+        type: String,
       },
     ],
     attendees: [
       {
-        type: Schema.Types.ObjectId,
-        ref: 'Profile',
+        _id: {
+          type: Schema.Types.ObjectId,
+          ref: 'Profile',
+          required: true,
+        },
+        name: {
+          type: String,
+          required: true,
+        },
+        email: {
+          type: String,
+          trim: true,
+          lowercase: true,
+        },
+        phone: {
+          type: String,
+        },
+        headcount: {
+          type: Number,
+          min: 1,
+          default: 1,
+        },
+        notify: {
+          type: String,
+          enum: ['sms', 'email'],
+        },
       },
     ],
     createdBy: {

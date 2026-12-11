@@ -2,7 +2,9 @@ const { model, isValidObjectId } = require('mongoose');
 const fs = require('fs');
 const path = require('path');
 const dayjs = require('dayjs');
+const isSameOrAfter = require('dayjs/plugin/isSameOrAfter');
 const Profile = model('Profile');
+dayjs.extend(isSameOrAfter);
 
 const sgMail = require('@sendgrid/mail');
 const twilioClient = require('twilio')(
@@ -94,3 +96,10 @@ exports.sendInvite = async (guest, copy, { notes, eventLabel }) => {
     });
   }
 };
+
+exports.getCurrentEvents = (events) =>
+  events.filter(
+    (item) =>
+      dayjs(item.date).isSameOrAfter(new Date(), 'day') &&
+      dayjs(item.date).year() === dayjs().year(),
+  );

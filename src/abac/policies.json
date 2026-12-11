@@ -107,7 +107,7 @@
       "resources": ["events"],
       "conditions": [
         {
-          "attr": "resource.invitedGuests._id",
+          "attr": "resource.invitedGuests",
           "op": "in",
           "valueFrom": "subject.identifiers"
         }

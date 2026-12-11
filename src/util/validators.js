@@ -11,16 +11,9 @@ const isPhone = (data) => {
   else return false;
 };
 
-const isNumber = (data) => {
-  const regex = /^\d+$/;
-  if (data?.match(regex)) return true;
-  else return false;
-};
+const isNumber = (data) => /^\d+$/.test(String(data ?? '').trim());
 
-const isEmpty = (data) => {
-  if (data?.trim() === '') return true;
-  else return false;
-};
+const isEmpty = (data) => String(data ?? '').trim() === '';
 
 exports.validateAuth = (data) => {
   let errors = {};
@@ -77,6 +70,8 @@ exports.validateEvent = (data) => {
 exports.validateRsvp = (data) => {
   let errors = {};
 
+  if (data?.cancel === true) return { errors, valid: true };
+
   if (isEmpty(data?.headcount)) {
     errors.headcount = 'Must not be empty!';
   } else if (!isNumber(data?.headcount)) {
@@ -85,6 +80,6 @@ exports.validateRsvp = (data) => {
 
   return {
     errors,
-    valid: Object.keys(errors).length === 0 ? true : false,
+    valid: Object.keys(errors).length === 0,
   };
 };
