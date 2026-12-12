@@ -1,4 +1,4 @@
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 
 // --- IP-based limiters (protect against one source hammering many accounts) ---
 
