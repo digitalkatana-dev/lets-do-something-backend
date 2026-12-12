@@ -33,12 +33,16 @@ const eventFromParams = (param) => async (req) => {
 // Each guard = signed-in check + permission check (rules live in src/abac/policies.json)
 const canRead = authorize('read', 'events', { anonymous: true });
 const canCreate = protect('create', 'events');
-const canUpdate = protect('update', 'events', { load: eventFromBody('_id') });
+const canUpdate = protect('update', 'events', {
+  load: eventFromParams('eventId'),
+});
 const canManage = protect('update', 'events', {
   load: eventFromBody('eventId'),
 });
 const canRsvp = protect('rsvp', 'events', { load: eventFromParams('eventId') });
-const canDelete = protect('delete', 'events', { load: { model: Event } });
+const canDelete = protect('delete', 'events', {
+  load: eventFromParams('eventId'),
+});
 const canInvite = protect('create', 'invites');
 
 dayjs.extend(isSameOrAfter);
@@ -329,10 +333,10 @@ router.get('/api/events', canRead, async (req, res) => {
 });
 
 // Update
-router.put('/api/events/update', canUpdate, async (req, res) => {
+router.put('/api/events/:eventId/update', canUpdate, async (req, res) => {
   let errors = {};
   // The host of an event can't be changed through this route
-  const eventId = req?.body?._id;
+  const { eventId } = req?.params;
 
   try {
     const updated = await Event.findByIdAndUpdate(
@@ -389,7 +393,7 @@ router.put('/api/events/update', canUpdate, async (req, res) => {
     });
   } catch (err) {
     errors.message = 'Error updating event!';
-    return res.status(400).json(errors);
+    return res.status(500).json(errors);
   }
 });
 
@@ -651,74 +655,74 @@ router.put('/api/events/:eventId/rsvp', canRsvp, async (req, res) => {
 });
 
 // Delete
-router.delete('/api/events/:id', canDelete, async (req, res) => {
+router.delete('/api/events/:eventId/delete', canDelete, async (req, res) => {
   const errors = {};
 
   try {
-    const { id } = req?.params;
+    const { eventId } = req?.params;
     const deletedEvent =
-      await Event.findByIdAndDelete(id).populate('createdBy');
+      await Event.findByIdAndDelete(eventId).populate('createdBy');
 
     if (!deletedEvent) {
       errors.message = 'Error, event not found!';
       return res.status(404).json(errors);
     }
 
-    if (dayjs(new Date()).isBefore(dayjs(new Date(deletedEvent.date)))) {
-      const { type, date, time, label, createdBy, invitedGuests } =
-        deletedEvent;
-      const host = createdBy.firstName + ' ' + createdBy.lastName;
-      let subject = `${type} has been cancelled`;
-      let smsMessage;
-      let emailMessage;
+    // if (dayjs(new Date()).isBefore(dayjs(new Date(deletedEvent.date)))) {
+    //   const { type, date, time, label, createdBy, invitedGuests } =
+    //     deletedEvent;
+    //   const host = createdBy.firstName + ' ' + createdBy.lastName;
+    //   let subject = `${type} has been cancelled`;
+    //   let smsMessage;
+    //   let emailMessage;
 
-      if (type === 'Party' || type === 'Movies') {
-        smsMessage = `Let's Do Something: Unfortunately, the ${type} on ${date} at ${dayjs(
-          time,
-        ).format(
-          'h:mm a',
-        )} hosted by ${host}, has been cancelled. If you have already RSVP'd, please remember to remove it from your calendar.`;
-        emailMessage = `Unfortunately, the ${type} on ${date} at ${dayjs(
-          time,
-        ).format(
-          'h:mm a',
-        )} hosted by ${host}, has been cancelled. If you have already RSVP'd, please remember to remove it from your calendar.`;
-      } else {
-        smsMessage = `Let's Do Something: Unfortunately, ${type} on ${date} at ${dayjs(
-          time,
-        ).format(
-          'h:mm a',
-        )} hosted by ${host}, has been cancelled. If you have already RSVP'd, please remember to remove it from your calendar.`;
-        emailMessage = `Unfortunately, ${type} on ${date} at ${dayjs(
-          time,
-        ).format(
-          'h:mm a',
-        )} hosted by ${host}, has been cancelled. If you have already RSVP'd, please remember to remove it from your calendar.`;
-      }
+    //   if (type === 'Party' || type === 'Movies') {
+    //     smsMessage = `Let's Do Something: Unfortunately, the ${type} on ${date} at ${dayjs(
+    //       time,
+    //     ).format(
+    //       'h:mm a',
+    //     )} hosted by ${host}, has been cancelled. If you have already RSVP'd, please remember to remove it from your calendar.`;
+    //     emailMessage = `Unfortunately, the ${type} on ${date} at ${dayjs(
+    //       time,
+    //     ).format(
+    //       'h:mm a',
+    //     )} hosted by ${host}, has been cancelled. If you have already RSVP'd, please remember to remove it from your calendar.`;
+    //   } else {
+    //     smsMessage = `Let's Do Something: Unfortunately, ${type} on ${date} at ${dayjs(
+    //       time,
+    //     ).format(
+    //       'h:mm a',
+    //     )} hosted by ${host}, has been cancelled. If you have already RSVP'd, please remember to remove it from your calendar.`;
+    //     emailMessage = `Unfortunately, ${type} on ${date} at ${dayjs(
+    //       time,
+    //     ).format(
+    //       'h:mm a',
+    //     )} hosted by ${host}, has been cancelled. If you have already RSVP'd, please remember to remove it from your calendar.`;
+    //   }
 
-      invitedGuests?.forEach(async (item) => {
-        if (item.notify === 'sms') {
-          await twilioClient.messages.create({
-            body: smsMessage,
-            from: process.env.TWILIO_NUMBER,
-            to: `+1${item.phone}`,
-          });
-        } else if (item.notify === 'email') {
-          const msg = {
-            to: item.email,
-            from: process.env.SG_BASE_EMAIL,
-            subject: subject,
-            html: `<div style="max-width: 800px; display: flex; flex-direction: column; text-align: center; border: 5px solid ${label}; padding: 20px;">
-							<h3>${emailMessage}</h3>
-						</div>`,
-          };
+    //   invitedGuests?.forEach(async (item) => {
+    //     if (item.notify === 'sms') {
+    //       await twilioClient.messages.create({
+    //         body: smsMessage,
+    //         from: process.env.TWILIO_NUMBER,
+    //         to: `+1${item.phone}`,
+    //       });
+    //     } else if (item.notify === 'email') {
+    //       const msg = {
+    //         to: item.email,
+    //         from: process.env.SG_BASE_EMAIL,
+    //         subject: subject,
+    //         html: `<div style="max-width: 800px; display: flex; flex-direction: column; text-align: center; border: 5px solid ${label}; padding: 20px;">
+    // 					<h3>${emailMessage}</h3>
+    // 				</div>`,
+    //       };
 
-          await sgMail.send(msg);
-        }
-      });
-    }
+    //       await sgMail.send(msg);
+    //     }
+    //   });
+    // }
 
-    const activeUser = await Profile.findOne({ _id: req?.profile._id })
+    const userProfile = await Profile.findOne({ _id: req?.profile._id })
       .populate('friends')
       .populate('myEvents')
       .populate({ path: 'myEvents', populate: { path: 'createdBy' } })
@@ -749,14 +753,14 @@ router.delete('/api/events/:id', canDelete, async (req, res) => {
     const currents = getCurrentEvents(events);
 
     res.json({
-      activeUser,
+      userProfile,
       events,
       currents,
       success: 'Event deleted successfully!',
     });
   } catch (err) {
     errors.message = 'Error deleting event!';
-    return res.status(400).json(errors);
+    return res.status(500).json(errors);
   }
 });
 
