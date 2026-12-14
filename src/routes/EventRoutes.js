@@ -12,7 +12,13 @@ const {
   validateRsvp,
 } = require('../util/validators');
 const { authorize, protect } = require('../permissions');
-const { getCurrentEvents } = require('../util/helpers');
+const {
+  getCurrentEvents,
+  resolveGuest,
+  matchesGuest,
+  buildInviteCopy,
+  sendInvite,
+} = require('../util/helpers');
 const Event = model('Event');
 const Profile = model('Profile');
 const Notification = model('Notification');
@@ -37,7 +43,7 @@ const canUpdate = protect('update', 'events', {
   load: eventFromParams('eventId'),
 });
 const canManage = protect('update', 'events', {
-  load: eventFromBody('eventId'),
+  load: eventFromParams('eventId'),
 });
 const canRsvp = protect('rsvp', 'events', { load: eventFromParams('eventId') });
 const canDelete = protect('delete', 'events', {
@@ -401,20 +407,29 @@ router.put('/api/events/:eventId/update', canUpdate, async (req, res) => {
 router.put('/api/events/:eventId/guests', canManage, async (req, res) => {
   let errors = {};
 
+  const { eventId } = req?.params;
+  const { guest } = req?.body;
+  const event = await Event.findById(eventId);
+
+  if (!event) {
+    errors.event = 'Error, event not found!';
+    return res.status(404).json(errors);
+  }
+
+  const guestData = await resolveGuest(guest);
+  if (!guestData) {
+    // Will need to trigger an RSVP/sign up email
+    errors.event = 'User Not Found! Sign Up Now!';
+    return res.status(404).json(errors);
+  }
+
+  const invited = event.invitedGuests;
+  const alreadyInvited = invited?.includes(guest);
+  const option = alreadyInvited ? '$pull' : '$push';
+  const successMessage = `Guest ${option === '$pull' ? 'removed' : 'added'} successfully!`;
+  const errorMessage = `Error ${option === '$pull' ? 'removing' : 'adding'} guest!`;
+
   try {
-    const { eventId } = req?.params;
-    const { guest } = req?.body;
-    const event = await Event.findById(eventId);
-
-    if (!event) {
-      errors.event = 'Error, event not found!';
-      return res.status(404).json(errors);
-    }
-
-    const invited = event.invitedGuests;
-    const alreadyInvited = invited?.includes(guest);
-    const option = alreadyInvited ? '$pull' : '$push';
-
     const updated = await Event.findByIdAndUpdate(
       eventId,
       {
@@ -455,17 +470,24 @@ router.put('/api/events/:eventId/guests', canManage, async (req, res) => {
       .populate('eventsAttending')
       .populate({ path: 'eventsAttending', populate: { path: 'createdBy' } });
 
+    // if(!alreadyInvited) {
+    //   const host = `${req?.profile.firstName} ${req?.profile.lastName}`;
+    //   const copy = buildInviteCopy({...updated, host});
+
+    //   await sendInvite(guestData, copy, {notes: updated.notes, eventLabel: updated.label});
+    // }
+
     res.json({
       userProfile,
       updated,
       events,
       currents,
-      success: `Guest ${option === '$pull' ? 'removing' : 'adding'} successfully!`,
+      success: successMessage,
     });
   } catch (err) {
     console.log('Add/Remove Guest Error: ', err);
-    errors.message = `Error ${option === '$pull' ? 'removing' : 'adding'} guest!`;
-    return res.status(400).json(errors);
+    errors.message = errorMessage;
+    return res.status(500).json(errors);
   }
 });
 
@@ -474,16 +496,16 @@ router.put('/api/events/:eventId/rsvp', canRsvp, async (req, res) => {
   const { valid, errors } = validateRsvp(req?.body);
   if (!valid) return res.status(400).json(errors);
 
+  const { eventId } = req?.params;
+  const user = req?.profile;
+  const event = await Event.findById(eventId).populate('createdBy');
+
+  if (!event) {
+    errors.events = 'Error, event not found!';
+    return res.status(404).json(errors);
+  }
+
   try {
-    const { eventId } = req?.params;
-    const user = req?.profile;
-    const event = await Event.findById(eventId).populate('createdBy');
-
-    if (!event) {
-      errors.events = 'Error, event not found!';
-      return res.status(404).json(errors);
-    }
-
     // ObjectIds can't be compared with ===, so compare as strings
     const isAttending = event.attendees.some(
       (item) => String(item._id) === String(user._id),

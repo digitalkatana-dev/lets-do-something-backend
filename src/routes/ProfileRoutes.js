@@ -1,29 +1,15 @@
 const { Router } = require('express');
-const { model, isValidObjectId } = require('mongoose');
-const {
-  buildInviteCopy,
-  matchesGuest,
-  resolveGuest,
-  sendInvite,
-} = require('../util/helpers');
+const { model } = require('mongoose');
 const requireAuth = require('../middleware/requireAuth');
 const { protect, can } = require('../permissions');
 const Profile = model('Profile');
 const User = model('User');
-const Event = model('Event');
 const router = Router();
 
 // Rules live in src/abac/policies.json
 const canRead = protect('read', 'profiles');
 const canUpdate = protect('update', 'profiles', { load: { model: Profile } });
 const canDelete = protect('delete', 'profiles', { load: { model: Profile } });
-// Inviting/uninviting guests is editing the event (host or admin only)
-const canInvite = protect('update', 'events', {
-  load: async (req) =>
-    isValidObjectId(req?.body?.eventId)
-      ? Event.findById(req.body.eventId).lean()
-      : null,
-});
 
 const isEmail = (data) => {
   const regEx =
@@ -231,50 +217,6 @@ router.put('/api/profiles/:id/friends', requireAuth, async (req, res) => {
     console.log('Friend Error: ', err);
     errors.profile = 'Error adding/removing friend!';
     return res.status(500).json(errors);
-  }
-});
-
-// Find And Invite
-router.post('/api/profiles/find-and-invite', canInvite, async (req, res) => {
-  const { guest, eventId, type, date, time, notes } = req.body ?? {};
-
-  try {
-    const event = await Event.findById(eventId);
-    if (!event) {
-      return res.status(404).json({ profiles: 'Event not found!' });
-    }
-
-    const guestData = await resolveGuest(guest);
-    if (!guestData) {
-      return res.status(400).json({ profiles: 'Guest not found!' });
-    }
-
-    const isInvited = event.invitedGuests.some(matchesGuest(guest));
-    const operator = isInvited ? '$pull' : '$push';
-
-    const updated = await Event.findByIdAndUpdate(
-      eventId,
-      { [operator]: { invitedGuests: guestData } },
-      { new: true },
-    ).populate('createdBy');
-
-    if (!isInvited) {
-      const hostProfile = await Profile.findOne({ user: req.user?._id });
-      const host = `${hostProfile?.firstName} ${hostProfile?.lastName}`;
-      const copy = buildInviteCopy({ type, date, time, host });
-
-      await sendInvite(guestData, copy, { notes, eventLabel: updated.label });
-    }
-
-    res.json({
-      updated,
-      success: isInvited
-        ? 'Guest removed successfully!'
-        : 'Guest invited successfully!',
-    });
-  } catch (err) {
-    console.error('Invite Error:', err);
-    res.status(500).json({ profiles: 'Error sending invite!' });
   }
 });
 
