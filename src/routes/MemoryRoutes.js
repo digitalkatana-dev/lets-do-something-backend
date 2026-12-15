@@ -26,10 +26,9 @@ const publicAuthor = {
 // Resolve from the project root (not process.cwd()) so it's the same folder
 // no matter where the server is started from.
 const MEMORIES_DIR = path.resolve(__dirname, '../../assets/memories'); // adjust to your layout
-const MEMORIES_URL = '/api/assets/memories';
+const MEMORIES_URL = 'http://localhost:3005/api/assets/memories';
 
 fs.mkdirSync(MEMORIES_DIR, { recursive: true });
-
 const ALLOWED_TYPES = {
   'image/jpeg': '.jpg',
   'image/png': '.png',
@@ -99,9 +98,7 @@ router.post(
       const newMemory = new Memory(memoryData);
       await newMemory?.save();
 
-      const memories = await Memory.find({})
-        .populate(publicEvent)
-        .populate(publicAuthor);
+      const memories = await Memory.find({}).populate(publicAuthor);
 
       res.status(201).json({
         newMemory,
@@ -136,9 +133,7 @@ router.get('/api/memories', canRead, async (req, res) => {
         return res.status(404).json(errors);
       }
     } else {
-      memories = await Memory.find({})
-        .populate(publicEvent)
-        .populate(publicAuthor);
+      memories = await Memory.find({}).populate(publicAuthor);
     }
 
     res.json(memories);
@@ -195,9 +190,12 @@ router.delete('/api/memories/:id/delete', canDelete, async (req, res) => {
 
     await removeImageFile(deleted.image);
 
+    const allMemories = await Memory.find({}).populate(publicAuthor);
+
     res.json({
       deleted,
-      success: { message: 'Memory forgotten successfully!' },
+      allMemories,
+      success: 'Memory forgotten successfully!',
     });
   } catch (err) {
     console.log(err);
