@@ -26,7 +26,8 @@ const publicAuthor = {
 // Resolve from the project root (not process.cwd()) so it's the same folder
 // no matter where the server is started from.
 const MEMORIES_DIR = path.resolve(__dirname, '../../assets/memories'); // adjust to your layout
-const MEMORIES_URL = 'http://localhost:3005/api/assets/memories';
+const MEMORIES_URL =
+  'https://dosomething-backend.onrender.com/api/assets/memories';
 
 fs.mkdirSync(MEMORIES_DIR, { recursive: true });
 const ALLOWED_TYPES = {
