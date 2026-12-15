@@ -41,7 +41,7 @@ const getEventPhrase = (type) => {
 
 exports.buildInviteCopy = ({ type, date, time, host }) => {
   const phrase = getEventPhrase(type);
-  const emailOpener = `You've been invited to ${phrase} on ${date} at ${dayjs(time).format('h:mm a')} by ${host}.`;
+  const emailOpener = `You've been invited to ${phrase} on ${date} at ${time} by ${host}.`;
 
   return {
     subject: `You've been invited to ${phrase}!`,
@@ -59,15 +59,13 @@ exports.resolveGuest = async (guest) => {
   if (isEmail(guest)) {
     const profile = await Profile.findOne({ email: guest });
     return profile ?? { _id: guest, email: guest, notify: 'email' };
-  }
-  if (isPhone(guest)) {
+  } else if (isPhone(guest)) {
     const profile = await Profile.findOne({ phone: guest });
     return profile ?? { _id: guest, phone: guest, notify: 'sms' };
+  } else {
+    const profile = await Profile.findById(guest);
+    return profile ?? null;
   }
-  if (isValidObjectId(guest)) {
-    return Profile.findById(guest);
-  }
-  return null;
 };
 
 exports.sendInvite = async (guest, copy, { notes, eventLabel }) => {
